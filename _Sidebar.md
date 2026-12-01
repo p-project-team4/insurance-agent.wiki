@@ -1,0 +1,11 @@
+### 📌 시작하기
+- [[Home]]
+- [[개발 환경 세팅]]
+- [[Git 규칙]]
+
+### 🏗️ 설계
+- [[아키텍처]]
+- [[API 명세]]
+
+### 📝 기록
+- [회의록 (Notion)](https://app.notion.com/p/42244e5be3ca8099905be2306765d319?v=42244e5be3ca80cfa900000ce8722c68&source=copy_link)
