@@ -1,6 +1,6 @@
 # Frontend & UX
 
-**담당자** 서관우 · 코드 `frontend/` · 기준 develop + PR #86(리뷰 중)
+**담당자** 서관우 · 코드 `frontend/` 
 
 ## 1. 모듈 개요 및 역할
 
