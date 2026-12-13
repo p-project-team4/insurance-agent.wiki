@@ -69,7 +69,7 @@ flowchart TD
 | --- | --- |
 | guard | 개인정보 조회, 데이터 변경(쓰기) 요청, SQL 조각이 섞인 질문을 실행 전에 차단 |
 | scope | 업무 범위 밖 질문, 데이터 기간(2018.06~2020.06) 밖 질문을 보류 |
-| clarify | "많이", "최근" 같이 기준이 모호한 표현이면 되묻기 |
+| clarify | 데이터로 정할 수 없는 기준("가해자", "같은 사고끼리 합쳐", "많이 받은 편인지")이면 선택지를 주고 되묻기. 되묻기에 대한 사용자 답(선택·확인·취소)도 여기서 처리. "최근 3개월" 같은 상대 기간은 되묻지 않고 해석 단계에서 데이터 마지막 달 기준으로 계산 |
 | interpret | 시맨틱 레이어를 불러 질문을 Query IR로 변환. 이전 턴 IR과 실패 이유를 함께 넘김 |
 | judge | (B2) Query IR이 질문 뜻과 같은지 LLM이 판정. 다르면 재해석 |
 | engine | 엔진이 IR → SQL 컴파일, 실행 전 검사, 읽기 전용 실행 |
@@ -99,6 +99,11 @@ flowchart TD
 - `QUERY_SERVICE_ENGINE=nl2sql`이면 실제 엔진(`nl2sql_core.engine.run`)을, `QUERY_SERVICE_INTERPRETER=claude`이면 Claude 기반 시맨틱 레이어를 씁니다. 기본값은 둘 다 mock이라 API 키나 DB 없이도 돌아갑니다.
 - 엔진이 주는 컬럼 ID(`claim_count` 등)를 카탈로그 이름으로 바꿔 화면에 한국어 컬럼명과 금액 단위를 보여 줍니다. 결과가 행 수 상한을 넘으면 잘림(`truncated`) 표시를 응답까지 전달합니다.
 
+**되묻기 뒤 원래 질문 이어 가기 (#58, 박현서)**
+- 되묻기를 하면 원 질문, 보여 준 선택지, 사용자가 확정한 조건을 세션 상태(`pending_clarification`)에 저장합니다. 사용자가 답하면 이 상태로 원래 조회를 이어 갑니다.
+- 예를 들어 (가상) "2019년 청구 건수"를 조회한 뒤 "2018년에 받은 보험금은?"을 물어 되묻기가 나왔다면, 답한 뒤에도 직전 조회의 2019년이 아니라 2018년으로 조회합니다.
+- ANSWER가 나가면 미결 상태를 비우고, 취소·BLOCK·ABSTAIN도 미결 상태를 끝냅니다. 대상자가 바뀌면 이전 맥락을 쓰지 않습니다. 자세한 규칙은 `docs/integration/pending-clarification.md`에 있습니다.
+
 **LLM Judge 그래프 연결 (#52)**
 - 이다영님이 만든 Judge 판정 모듈(#34)을 interpret → judge → engine 위치에 연결했습니다. `QUERY_SERVICE_JUDGE=off`(B1) / `claude`(B2).
 - 이후 Judge가 맞는 기간 기준을 막거나 근거 없는 그룹 기준을 놓치는 문제는 프롬프트를 바꾸지 않고, Judge 판정 뒤에 코드 규칙을 붙여 보완했습니다 (#84, 이다영).
@@ -122,7 +127,7 @@ flowchart TD
 | --- | --- | --- |
 | Frontend (Streamlit) | HTTP `POST /query` | 요청: 세션 ID, 질문, 대상자 / 응답: 4상태 JSON. 프런트는 모르는 필드를 무시하므로 백엔드가 필드를 더해도 화면 수정이 필요 없음 |
 | Semantic Layer | `adapters/semantic.py`가 `semantic_layer.resolve()` 호출 | 질문, 이전 턴 IR(`previous_ir`), 실패 이유(`feedback`), 미결 되묻기 상태 → RESOLVED(Query IR) 또는 CLARIFY/BLOCK/ABSTAIN/RETRY |
-| LLM Judge | `judge` 노드 (`judge/` 패키지) | 질문 + Query IR → PASS 또는 재해석 요청 |
+| LLM Judge | `judge` 노드 (`judge/` 패키지) | 질문 + Query IR (+ 이전 턴 IR, 되묻기에서 확정한 문장) → PASS / RETRY(재해석) / CLARIFY(되묻기) / 판정 실패(ABSTAIN) |
 | Data & NL2SQL 엔진 | `adapters/nl2sql.py`가 `nl2sql_core.engine.run(ir, scope)` 호출 | Query IR + 허용 대상 범위 → `EngineResult`(EXECUTED/BLOCK/ABSTAIN/CLARIFY/RETRY + 표, SQL). 백엔드는 결과를 고치지 않고 상태를 그대로 따름 |
 | 공용 계약 | `insurance_common` 패키지 | 상태·사유 코드, `EngineResult`, Query IR 형식 |
 
@@ -160,18 +165,25 @@ flowchart TD
 - **세션 기억이 메모리에만 있습니다.** 서버를 재시작하면 대화 맥락이 사라지고, 세션 잠금도 한 프로세스 안에서만 유효합니다. 워커를 여러 개 띄우려면 PostgreSQL 같은 공유 저장소 기반 체크포인터와 잠금으로 바꿔야 합니다.
 - **Guard·범위·모호성 검사가 규칙(키워드·정규식) 기반입니다.** 표현을 조금 바꾸면 놓칠 수 있습니다. 규칙은 1차 방어로 유지하고, 정책 가드나 LLM 분류기를 더하는 것이 다음 단계입니다. 모호성 검사는 시맨틱 레이어의 CLARIFY로 흡수할 계획입니다.
 - **허용 대상 범위가 mock입니다.** 지금은 요청한 대상자를 그대로 허용 범위로 씁니다. 실제 운영에서는 로그인·권한 정보로 조회 가능한 대상자를 정해야 합니다.
-- **해석 결과가 실행마다 조금씩 흔들릴 수 있습니다.** 사용하는 SDK 버전에서 temperature를 지정할 수 없어 같은 질문도 해석이 달라질 수 있고, 재해석과 Judge로 이를 보완하고 있습니다.
+- **해석 결과가 실행마다 조금씩 흔들릴 수 있습니다.** 해석기와 Judge 모두 temperature를 지정하지 않아 같은 질문도 해석이 달라질 수 있고, 재해석과 Judge로 이를 보완하고 있습니다.
 - **후속 질문 처리:** "그럼 같은 조건으로 사고는?"처럼 지표만 바꾸는 후속 질문이 항상 보류되던 문제(#64)가 있었습니다. 백엔드 그래프·재시도는 설계대로 동작했고, 원인은 Claude가 계승할 조건의 값을 직접 채워 보내면 시맨틱 레이어 형식 검증이 이를 거절하고, 재해석 때도 무엇이 틀렸는지 알려 주지 않아 같은 응답이 3번 반복된 것이었습니다. #68에서 이전 값과 정확히 같은 중복은 정리하고, 재해석 때 오류 코드와 수정 지침을 넘기도록 고쳤으며 #64 재현 사례를 백엔드 테스트에 넣었습니다. 후속 질문 유형을 더 늘려 검증할 필요는 남아 있습니다.
 - **API 키가 없는 환경**에서는 mock 해석기로만 동작합니다.
+- **열린 이슈 (2026-12-13 기준):**
+  - #60 되묻기 중에 취소하면 해석 실패(`ABSTAIN_SEMANTIC`)로 응답됩니다.
+  - #61 Guard 규칙만으로 차단 여부를 가르기 어려운 경계 문장이 남아 있습니다.
+  - #74 식별정보·신용정보 요청이 BLOCK이 아니라 ABSTAIN으로 끝나는 경우가 있습니다 (해석 단계에서 끝나 Judge를 거치지 않음).
+  - #75 이어 묻기에서 사용자가 말한 역할이 Judge 재질문 뒤에 사라질 수 있습니다.
 
 ## 8. 관련 PR, Issue 및 참고 자료
 
 **PR**
 - #10 `/query` API와 mock LangGraph 4상태 분기 뼈대
 - #25 공용 계약 패키지(common) 추가와 해석·결과 검증·재해석 흐름 연결
+- #40 실제 NL2SQL 엔진 연결 (`Nl2SqlEngineAdapter`, 한국어 컬럼명)
 - #50 Guard 쓰기 요청 오탐 수정
 - #51 실제 엔진 + mock 허용 범위 조합이면 서버 시작 차단
 - #52 LLM Judge를 그래프에 연결 (interpret → judge → engine)
+- #58 미결 질의 문맥 보존 및 후속 응답 처리 (박현서)
 - #62 재해석 한도 초과 시 마지막 IR/SQL을 감사 로그에 남기기
 - #66 실제 엔진 결과 표로 답변 문장 만들기
 - #67 DB 접속 대기 시간을 엔진 기본 실행기에 맡기기
@@ -183,6 +195,7 @@ flowchart TD
 **참고 문서**
 - 저장소 `backend/README.md` (실행 방법, 환경변수, 교체 지점)
 - `docs/status-criteria.md` (처리 상태 판정 기준)
+- `docs/integration/pending-clarification.md` (되묻기 뒤 이어 가기 규칙)
 - 위키: [아키텍처](https://github.com/p-project-team4/insurance-agent/wiki/%EC%95%84%ED%82%A4%ED%85%8D%EC%B2%98), [API 명세](https://github.com/p-project-team4/insurance-agent/wiki/API-%EB%AA%85%EC%84%B8)
 - LangGraph 문서: https://langchain-ai.github.io/langgraph/
 - FastAPI 문서: https://fastapi.tiangolo.com/
