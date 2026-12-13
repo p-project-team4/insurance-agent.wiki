@@ -75,7 +75,7 @@ flowchart LR
 한 번의 판정은 다음 순서로 진행됩니다.
 
 1. **입력 만들기** (`graph/nodes.py`의 judge 노드): 현재 질문, 해석된 IR, 이전 턴에서 답한 IR(`previous_ir`)을 모읍니다. 사용자가 되묻기에 답한 턴이면, 원 질문과 사용자 답변(`confirmed_context`)도 함께 넣습니다.
-2. **Claude 호출** (`claude.py`): system 프롬프트(검사 지침 + 보험 카탈로그 정의)와 입력 JSON을 보냅니다. 대상 ID는 빼고 보냅니다.
+2. **Claude 호출** (`claude.py`): system 프롬프트(검사 지침 + 보험 카탈로그 정의)와 입력 JSON을 보냅니다. IR의 대상 ID는 빼고, 질문 속 대상 언급은 가려서 보냅니다.
 3. **형식 확인**: 응답이 끝까지 오지 않았거나(잘림·거절) 글이 없으면 판정 실패입니다. 형식 규칙에 어긋나면 같은 입력으로 **한 번 더** 부르고, 그래도 어긋나면 판정 실패입니다. API 연결 오류·시간 초과는 판정 실패로 바꾸지 않고 그대로 올려서 API가 `ERROR`로 응답합니다.
 4. **판정 변환** (`decide`): 판정을 그래프 동작(PASS / RETRY / CLARIFY / ABSTAIN)으로 바꿉니다.
 5. **코드 규칙** (`apply_rules`): 정해진 두 규칙으로 판정을 보정합니다 (4절).
@@ -156,7 +156,7 @@ Judge: PASS  →  규칙 1: RETRY (EXTRA_CONDITION)
 ### 4.4 개인정보 보호
 
 - IR에서 `role`, `metrics`, `dimensions`, `group_by`, `period`만 보냅니다. `subject`(조사 대상 ID)는 보내지 않습니다.
-- 질문과 되묻기 답변에서 대상 언급을 가립니다.
+- 질문과 되묻기 답변 속 대상 언급을 턴에 상관없이 가립니다. 해석기와 같은 `redact_target_mentions`를 씁니다.
 - 보낼 내용에 개인정보로 보이는 값이 있으면(`contains_private_value`) 호출하지 않고 판정 실패로 처리합니다.
 
 ## 5. 모듈 간 인터페이스 및 연동 방식
@@ -194,7 +194,7 @@ Judge: PASS  →  규칙 1: RETRY (EXTRA_CONDITION)
 
 | 파일 | 테스트 함수 수 | 확인하는 것 |
 | --- | ---: | --- |
-| `backend/tests/test_judge.py` | 34 | 판정 형식 규칙, 판정 변환, 코드 규칙 2개, 기간 읽기, 개인정보 차단, 형식 오류 재호출 |
+| `backend/tests/test_judge.py` | 36 | 판정 형식 규칙, 판정 변환, 코드 규칙 2개, 기간 읽기, 개인정보 차단, 대상 언급 가리기, 형식 오류 재호출 |
 | `backend/tests/test_judge_graph.py` | 20 | 그래프 연결 (PASS·RETRY·CLARIFY·ABSTAIN 분기, 재해석 한도, 로그 기록) |
 | `backend/tests/test_judge_smoke.py` | 18 | smoke 도구의 집계·기록, 오류 사례 IR이 형식상으로는 문제없는지 |
 
@@ -264,6 +264,7 @@ python -m query_service.judge.smoke --model claude-haiku-4-5 --cases time_basis 
 - **규칙 1은 목록에 없는 말로 나눠 달라고 하면** 맞는 해석을 한 번 재해석시킵니다. 평가 질문에서는 없었습니다.
 - **규칙 1의 표현 목록에 한 글자 `별`이 있습니다.** 그래서 "특별히", "별도로", "개별"처럼 다른 낱말에 들어간 `별`도 나눠 달라는 표현으로 봅니다. 이런 질문에서는 근거 없는 group_by가 있어도 규칙 1이 걸리지 않고 Judge의 판정을 그대로 씁니다. "비교", "단위"도 같습니다.
 - **규칙 2는 질문에 기간 말고 다른 숫자(대상자 번호 등)가 있거나, "2020년 1분기"·"작년"처럼 코드가 읽지 못하는 기간이 있으면 걸리지 않습니다.** 이때는 규칙이 없을 때와 결과가 같습니다.
+- **6.2절의 측정은 질문 속 대상 언급 가리기를 고치기 전에 쟀습니다.** 평가 질문 중 Judge까지 가는 질문에는 대상 ID가 없어서 Judge 입력이 같습니다. Judge만 따로 잰 smoke 사례는 대상이 `A`라서, 수정 후에는 "A의 …"가 "선택한 조사 대상의 …"로 바뀌어 전달되며, 이 조건으로는 다시 재지 않았습니다.
 - **모델 하나로만 쟀습니다** (`claude-haiku-4-5`). 모델을 바꾸면 다시 재야 합니다. 실제 운영(망분리)에서는 내부망 LLM으로 바꿔 끼워야 하며, `Judge` 타입(입력 → 판정 함수)만 맞추면 교체할 수 있습니다.
 - **열린 이슈:** [#75](https://github.com/p-project-team4/insurance-agent/issues/75) 이어 묻기에서 사용자가 말한 역할이 Judge 재질문 뒤에 사라질 수 있음. Judge가 `CLARIFY`와 함께 `FILTER_MISSING`·`EXTRA_CONDITION`을 내면 judge 노드(`graph/nodes.py`)가 되묻기 중인 조건에서 `role`을 지우는데, 이것이 원인 후보입니다 (확인 필요).
 
