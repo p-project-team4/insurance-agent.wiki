@@ -165,7 +165,7 @@
 | `status`, `reason_code`, `applied_rules` | 판단 결과 |
 | `node_trace`, `node_ms`, `latency_ms` | 지나간 노드 순서, 노드별·전체 소요 시간(ms) |
 | `query_ir`, `sql`, `row_count`, `truncated`, `empty_reason`, `validation` | 조회 근거 |
-| `judge` | Judge 판정 기록 (판정한 IR, 판정 종류, 오류 종류). 이유 문장은 남기지 않음 |
+| `judge` | Judge 판정 기록 (판정한 IR, 판정 종류, 오류 종류). 코드 규칙이 판정을 바꿨으면 `override`(`SINGLE_TIME_BASIS` 또는 `GROUP_BY_WITHOUT_REQUEST`)도 남김 (#84). 이유 문장은 남기지 않음 |
 | `retry_count`, `retry_reasons` | 재해석 횟수와 시도별 실패 사유 코드 |
 | `last_attempt` | 재해석 한도를 넘겨 ABSTAIN으로 끝난 턴의 마지막 시도 `{stage, query_ir, sql}`. 로그에만 남김. 다른 턴은 `null` |
 | `error` | 오류 |
