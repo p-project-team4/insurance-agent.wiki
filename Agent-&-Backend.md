@@ -141,7 +141,7 @@ flowchart TD
 
 **실제 엔진 실행 확인 (12/7):** Docker에 모의 DB(약 390만 행, 읽기 전용 계정)를 띄우고 질문 54개를 실제 엔진으로 실행했습니다. 상태 판정은 모두 기대대로 나왔고, 숫자도 DB에 직접 SQL로 조회한 값과 일치했습니다.
 
-**B0 / B1 / B2 비교 (1차 평가, 12/7, 질문 30개 × 3회, claude-haiku-4-5)**
+**B0 / B1 / B2 비교 (최종 평가, 2026-12-07 실행, 질문 30개 × 3회, claude-haiku-4-5)**
 
 | | B0 (LLM이 SQL 직접 작성) | B1 (IR + 엔진) | B2 (B1 + Judge) |
 | ---: | ---: | ---: | ---: |
@@ -150,7 +150,7 @@ flowchart TD
 
 - LLM에게 SQL을 직접 쓰게 하면(B0) 답을 낸 것 중 3/4이 틀렸고, IR과 엔진으로 나눈 구조(B1)에서 크게 줄었으며, Judge를 더하면(B2) 답한 비율은 거의 유지하면서 틀린 답이 0이 되었습니다.
 - **Judge 오류 주입 실험:** 일부러 틀린 해석 102개를 넣었을 때, Judge가 없으면 102번 모두 틀린 답이 나갔고 Judge가 있으면 3번만 나갔습니다.
-- 평가 방법과 최종 수치는 [최종 성능 검증 결과](https://github.com/p-project-team4/insurance-agent/wiki/%EC%B5%9C%EC%A2%85-%EC%84%B1%EB%8A%A5-%EA%B2%80%EC%A6%9D-%EA%B2%B0%EA%B3%BC) 페이지를 참고하세요.
+- 평가 방법과 채점 기준은 [최종 성능 검증 결과](https://github.com/p-project-team4/insurance-agent/wiki/%EC%B5%9C%EC%A2%85-%EC%84%B1%EB%8A%A5-%EA%B2%80%EC%A6%9D-%EA%B2%B0%EA%B3%BC) 페이지를 참고하세요.
 
 ## 7. 한계점 및 향후 개선 방향
 
